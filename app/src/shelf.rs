@@ -133,6 +133,7 @@ impl Shelf {
         if crate::kermius::installed() {
             menu.append(Some("Share via Kermius"), Some("shelf.share"));
         }
+        menu.append(Some("Paste (Ctrl+V)"), Some("shelf.paste"));
         menu.append(Some("Clear"), Some("shelf.clear"));
         let more = gtk::MenuButton::builder().icon_name("view-more-symbolic").menu_model(&menu).halign(gtk::Align::End).valign(gtk::Align::Start).css_classes(["shelf-round"]).build();
         let close = round_button("window-close-symbolic");
@@ -240,7 +241,33 @@ impl Shelf {
             }
         }));
         actions.add_action(&clear);
+        let paste = gio::SimpleAction::new("paste", None);
+        paste.connect_activate(glib::clone!(#[strong] weak, move |_, _| {
+            if let Some(s) = weak.upgrade() {
+                s.paste();
+            }
+        }));
+        actions.add_action(&paste);
         shelf.win.insert_action_group("shelf", Some(&actions));
+        let keys = gtk::EventControllerKey::new();
+        keys.connect_key_pressed(glib::clone!(#[strong] weak, move |_, key, _, state| {
+            let Some(s) = weak.upgrade() else { return glib::Propagation::Proceed };
+            s.pinned.set(true);
+            if state.contains(gdk::ModifierType::CONTROL_MASK) && matches!(key, gdk::Key::v | gdk::Key::V) {
+                s.paste();
+                return glib::Propagation::Stop;
+            }
+            glib::Propagation::Proceed
+        }));
+        shelf.win.add_controller(keys);
+        // Touched once, the shelf stays until closed (it would otherwise vanish under the user's pointer).
+        let touch = gtk::GestureClick::builder().button(0).propagation_phase(gtk::PropagationPhase::Capture).build();
+        touch.connect_pressed(glib::clone!(#[strong] weak, move |_, _, _, _| {
+            if let Some(s) = weak.upgrade() {
+                s.pinned.set(true);
+            }
+        }));
+        shelf.card.add_controller(touch);
 
         // Files dropped on the shelf are kept by reference.
         let target = gtk::DropTarget::new(gdk::FileList::static_type(), gdk::DragAction::COPY | gdk::DragAction::MOVE | gdk::DragAction::LINK);
@@ -261,15 +288,7 @@ impl Shelf {
             move |_, value, _, _| {
                 let (Some(s), Ok(list)) = (weak.upgrade(), value.get::<gdk::FileList>()) else { return false };
                 s.card.remove_css_class("drop-hover");
-                let mut items = s.items.borrow_mut();
-                let mut seen: HashSet<PathBuf> = items.iter().cloned().collect();
-                for p in list.files().iter().filter_map(|f| f.path()) {
-                    if seen.insert(p.clone()) {
-                        items.push(p);
-                    }
-                }
-                drop(items);
-                s.refresh();
+                s.add(list.files().iter().filter_map(|f| f.path()));
                 true
             }
         ));
@@ -395,9 +414,55 @@ impl Shelf {
         }
     }
 
+    /// Adds files (skipping ones already on the shelf).
+    fn add(self: &Rc<Self>, paths: impl IntoIterator<Item = PathBuf>) {
+        let mut items = self.items.borrow_mut();
+        let mut seen: HashSet<PathBuf> = items.iter().cloned().collect();
+        for p in paths {
+            if seen.insert(p.clone()) {
+                items.push(p);
+            }
+        }
+        drop(items);
+        self.refresh();
+    }
+
+    /// Ctrl+V: files on the clipboard, or a copied image or text (saved as a PNG or .txt).
+    fn paste(self: &Rc<Self>) {
+        self.pinned.set(true);
+        let (clip, weak) = (self.win.clipboard(), Rc::downgrade(self));
+        glib::spawn_future_local(async move {
+            let res = crate::clipboard::read_files_or_image(&clip).await;
+            let Some(s) = weak.upgrade() else { return };
+            match res {
+                Ok(paths) => s.add(paths),
+                Err(e) => s.hint.set_text(&e),
+            }
+        });
+    }
+
     fn close(&self) {
         SHELVES.with(|l| l.borrow_mut().retain(|s| !std::ptr::eq(Rc::as_ptr(s), self)));
-        self.win.destroy();
+        // Destroying a window under an open menu breaks GTK 4.6's input tracking ("Broken accounting of active
+        // state"), after which the app takes no more clicks: close the menus, hide, destroy once that settled.
+        popdown_menus(self.win.upcast_ref(), None);
+        self.win.set_visible(false);
+        let win = self.win.clone();
+        glib::timeout_add_local_once(Duration::from_millis(300), move || win.destroy());
+    }
+
+    fn has_open_menu(&self) -> bool {
+        fn walk(w: &gtk::Widget) -> bool {
+            let mut child = w.first_child();
+            while let Some(c) = child {
+                if c.downcast_ref::<gtk::Popover>().is_some_and(|p| p.is_visible()) || walk(&c) {
+                    return true;
+                }
+                child = c.next_sibling();
+            }
+            false
+        }
+        walk(self.win.upcast_ref())
     }
 
     fn is_empty(&self) -> bool {
@@ -597,7 +662,7 @@ pub fn watch(app: &gtk::Application) {
         }
         released_at =if pressed { None } else { released_at.or(Some(now)) };
         if released_at.is_some_and(|t| now.duration_since(t) > Duration::from_millis(1500)) {
-            for s in shelves.iter().filter(|s| s.is_empty() && !s.pinned.get()) {
+            for s in shelves.iter().filter(|s| s.is_empty() && !s.pinned.get() && !s.has_open_menu()) {
                 s.close();
             }
         }
@@ -608,21 +673,23 @@ pub fn watch(app: &gtk::Application) {
 /// GTK 4.6 on X11 keeps an open menu's pointer/keyboard grab when another app is clicked, so nothing else can
 /// get focus: close every open popover when a click lands outside it (`under` = top-level X window at the pointer).
 fn close_menus_outside(under: xlib::Window) {
-    fn walk(w: &gtk::Widget, under: xlib::Window) {
-        let mut child = w.first_child();
-        while let Some(c) = child {
-            if let Some(p) = c.downcast_ref::<gtk::Popover>().filter(|p| p.is_visible()) {
-                let xid = p.surface().and_then(|s| s.downcast::<gdk4_x11::X11Surface>().ok()).map(|s| s.xid());
-                if xid != Some(under) {
-                    p.popdown();
-                }
-            }
-            walk(&c, under);
-            child = c.next_sibling();
-        }
-    }
     for w in gtk::Window::list_toplevels() {
-        walk(&w, under);
+        popdown_menus(&w, Some(under));
+    }
+}
+
+/// Close the open popovers inside `w`, except one whose X window is `keep`.
+fn popdown_menus(w: &gtk::Widget, keep: Option<xlib::Window>) {
+    let mut child = w.first_child();
+    while let Some(c) = child {
+        if let Some(p) = c.downcast_ref::<gtk::Popover>().filter(|p| p.is_visible()) {
+            let xid = p.surface().and_then(|s| s.downcast::<gdk4_x11::X11Surface>().ok()).map(|s| s.xid());
+            if keep.is_none() || xid != keep {
+                p.popdown();
+            }
+        }
+        popdown_menus(&c, keep);
+        child = c.next_sibling();
     }
 }
 

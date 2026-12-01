@@ -32,16 +32,10 @@ pub fn paste(pane: &Rc<Pane>, toasts: &gtk::Overlay) {
     let clip = pane.root.clipboard();
     let dest = pane.path();
     glib::spawn_future_local(glib::clone!(#[weak] toasts, async move {
-        let Ok((stream, mime)) = clip.read_future(&[GNOME, "text/uri-list"], glib::Priority::DEFAULT).await else {
+        let Some((cut, sources)) = read_files(&clip).await else {
             toasts.add_toast(notify::Toast::new("The clipboard has no files"));
             return;
         };
-        let out = gio::MemoryOutputStream::new_resizable();
-        let flags = gio::OutputStreamSpliceFlags::CLOSE_SOURCE | gio::OutputStreamSpliceFlags::CLOSE_TARGET;
-        if out.splice_future(&stream, flags, glib::Priority::DEFAULT).await.is_err() {
-            return;
-        }
-        let (cut, sources) = parse(&mime, &String::from_utf8_lossy(&out.steal_as_bytes()));
         if sources.is_empty() {
             return;
         }
@@ -50,6 +44,47 @@ pub fn paste(pane: &Rc<Pane>, toasts: &gtk::Overlay) {
         }
         run_transfer(&toasts, sources, dest, cut);
     }));
+}
+
+/// (cut?, paths) of files on the clipboard; None when it holds none.
+async fn read_files(clip: &gdk::Clipboard) -> Option<(bool, Vec<PathBuf>)> {
+    let (stream, mime) = clip.read_future(&[GNOME, "text/uri-list"], glib::Priority::DEFAULT).await.ok()?;
+    let out = gio::MemoryOutputStream::new_resizable();
+    let flags = gio::OutputStreamSpliceFlags::CLOSE_SOURCE | gio::OutputStreamSpliceFlags::CLOSE_TARGET;
+    out.splice_future(&stream, flags, glib::Priority::DEFAULT).await.ok()?;
+    Some(parse(&mime, &String::from_utf8_lossy(&out.steal_as_bytes())))
+}
+
+/// Files on the clipboard; otherwise a copied image (a screenshot, an image from a browser) or text, saved as a
+/// PNG or .txt in ~/.cache/kolphin/pasted so it has a path.
+pub async fn read_files_or_image(clip: &gdk::Clipboard) -> Result<Vec<PathBuf>, String> {
+    let formats = clip.formats();
+    if formats.contain_mime_type(GNOME) || formats.contain_mime_type("text/uri-list") {
+        if let Some((_, paths)) = read_files(clip).await.filter(|(_, p)| !p.is_empty()) {
+            return Ok(paths);
+        }
+    }
+    let new_file = |kind: &str, ext: &str| -> Result<PathBuf, String> {
+        let dir = glib::user_cache_dir().join("kolphin").join("pasted");
+        std::fs::create_dir_all(&dir).map_err(|e| e.to_string())?;
+        let stamp = glib::DateTime::now_local().and_then(|t| t.format("%Y-%m-%d %H.%M.%S")).map_or_else(|_| "now".into(), |s| s.to_string());
+        Ok(ops::unique(&dir.join(format!("Pasted {kind} {stamp}.{ext}"))))
+    };
+    if formats.contains_type(gdk::Texture::static_type()) || formats.mime_types().iter().any(|m| m.starts_with("image/")) {
+        if let Ok(Some(texture)) = clip.read_texture_future().await {
+            let path = new_file("image", "png")?;
+            texture.save_to_png(&path).map_err(|e| e.to_string())?;
+            return Ok(vec![path]);
+        }
+    }
+    match clip.read_text_future().await {
+        Ok(Some(text)) if !text.is_empty() => {
+            let path = new_file("text", "txt")?;
+            std::fs::write(&path, text.as_bytes()).map_err(|e| e.to_string())?;
+            Ok(vec![path])
+        }
+        _ => Err("The clipboard has no files, image or text".into()),
+    }
 }
 
 /// Start a copy/move job (asking first about name clashes) and show its progress in a toast with Cancel;
