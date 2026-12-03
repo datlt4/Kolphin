@@ -844,7 +844,7 @@ impl Canvas {
             }
             // Selection checkbox (hovered or selected items): toggles without Ctrl.
             if imp.hover.get() == Some(idx) || selected {
-                self.draw_checkbox(snap, g.checkbox(x, y), selected, &accent, &fg);
+                self.draw_checkbox(snap, g.checkbox(x, y), selected, &fg);
             }
             if self.mode() == ViewMode::Icons && selected && imp.cursor.get() == Some(idx) {
                 expand = Some((idx, x, y, drawn_icon.clone()));
@@ -915,7 +915,7 @@ impl Canvas {
                     snap.append_texture(&tex, &ir);
                     snap.pop();
                 }
-                self.draw_checkbox(snap, g.checkbox(x, y), true, &accent, &fg);
+                self.draw_checkbox(snap, g.checkbox(x, y), true, &fg);
                 snap.save();
                 snap.translate(&graphene::Point::new((bx + 6.0) as f32, ty as f32));
                 snap.append_layout(&full, &fg);
@@ -1431,14 +1431,16 @@ impl Canvas {
         }
     }
 
-    fn draw_checkbox(&self, snap: &gtk::Snapshot, (cx, cy, d): (f64, f64, f64), checked: bool, accent: &gdk::RGBA, fg: &gdk::RGBA) {
+    fn draw_checkbox(&self, snap: &gtk::Snapshot, (cx, cy, d): (f64, f64, f64), checked: bool, fg: &gdk::RGBA) {
         let r = graphene::Rect::new(cx as f32, cy as f32, d as f32, d as f32);
         let disc = gsk::RoundedRect::from_rect(r, (d / 2.0) as f32);
         snap.push_rounded_clip(&disc);
-        snap.append_color(&if checked { *accent } else { gdk::RGBA::new(0.08, 0.09, 0.11, 0.75) }, &r);
+        // Green, not the accent: the selected card behind it is already accent-coloured.
+        let green = gdk::RGBA::new(0.13, 0.72, 0.33, 1.0);
+        snap.append_color(&if checked { green } else { gdk::RGBA::new(0.05, 0.06, 0.08, 0.85) }, &r);
         snap.pop();
-        let ring = if checked { *accent } else { gdk::RGBA::new(fg.red(), fg.green(), fg.blue(), fg.alpha() * 0.7) };
-        snap.append_border(&disc, &[1.5; 4], &[ring, ring, ring, ring]);
+        let ring = if checked { gdk::RGBA::WHITE } else { gdk::RGBA::new(fg.red(), fg.green(), fg.blue(), fg.alpha() * 0.9) };
+        snap.append_border(&disc, &[if checked { 2.0 } else { 1.5 }; 4], &[ring, ring, ring, ring]);
         if checked {
             let l = self.create_pango_layout(None);
             l.set_markup(&format!("<span size='{}' weight='800'>✓</span>", (d * 0.55 * 0.75 * pango::SCALE as f64) as i32));
