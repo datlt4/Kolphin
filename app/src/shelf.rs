@@ -9,7 +9,10 @@ use std::os::unix::fs::MetadataExt;
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::path::PathBuf;
 use std::rc::Rc;
-use std::time::{Duration, Instant};
+use std::time::Duration;
+#[cfg(target_os = "linux")]
+use std::time::Instant;
+#[cfg(target_os = "linux")]
 use x11_dl::xlib;
 
 pub struct Shelf {
@@ -451,6 +454,7 @@ impl Shelf {
         glib::timeout_add_local_once(Duration::from_millis(300), move || win.destroy());
     }
 
+    #[cfg(target_os = "linux")]
     fn has_open_menu(&self) -> bool {
         fn walk(w: &gtk::Widget) -> bool {
             let mut child = w.first_child();
@@ -544,6 +548,15 @@ fn rgba_surface(img: &RgbaImage) -> Option<cairo::ImageSurface> {
     Some(s)
 }
 
+#[cfg(not(target_os = "linux"))]
+fn x11_pointer() -> Option<(i32, i32)> {
+    None
+}
+
+#[cfg(not(target_os = "linux"))]
+fn x11_place(_: &gtk::Window, _: i32, _: i32) {}
+
+#[cfg(target_os = "linux")]
 fn x11_pointer() -> Option<(i32, i32)> {
     let xl = xlib::Xlib::open().ok()?;
     // SAFETY: a short-lived display connection; XQueryPointer only writes the out-parameters.
@@ -560,6 +573,7 @@ fn x11_pointer() -> Option<(i32, i32)> {
 }
 
 /// Move a window and keep it above others (X11 only; no-op elsewhere).
+#[cfg(target_os = "linux")]
 fn x11_place(win: &gtk::Window, x: i32, y: i32) {
     let Some(surface) = win.surface() else { return };
     let Ok(xs) = surface.downcast::<gdk4_x11::X11Surface>() else { return };
@@ -590,6 +604,7 @@ fn x11_place(win: &gtk::Window, x: i32, y: i32) {
 }
 
 /// Pointer shaken sideways while the left button is held: 4+ direction changes of 30+ px within 0.7 s.
+#[cfg(target_os = "linux")]
 #[derive(Default)]
 pub struct ShakeDetector {
     extreme: i32,
@@ -598,6 +613,7 @@ pub struct ShakeDetector {
     cooldown: Option<Instant>,
 }
 
+#[cfg(target_os = "linux")]
 impl ShakeDetector {
     pub fn feed(&mut self, x: i32, pressed: bool, now: Instant) -> bool {
         if !pressed {
@@ -632,6 +648,10 @@ impl ShakeDetector {
 
 /// Watch the pointer on X11: a shake pops up an empty shelf (a new one unless one is already waiting); empty,
 /// unpinned shelves close again once the button is released.
+#[cfg(not(target_os = "linux"))]
+pub fn watch(_: &gtk::Application) {}
+
+#[cfg(target_os = "linux")]
 pub fn watch(app: &gtk::Application) {
     if gdk::Display::default().and_then(|d| d.downcast::<gdk4_x11::X11Display>().ok()).is_none() {
         return;
@@ -672,18 +692,22 @@ pub fn watch(app: &gtk::Application) {
 
 /// GTK 4.6 on X11 keeps an open menu's pointer/keyboard grab when another app is clicked, so nothing else can
 /// get focus: close every open popover when a click lands outside it (`under` = top-level X window at the pointer).
+#[cfg(target_os = "linux")]
 fn close_menus_outside(under: xlib::Window) {
     for w in gtk::Window::list_toplevels() {
-        popdown_menus(&w, Some(under));
+        popdown_menus(&w, Some(under as u64));
     }
 }
 
 /// Close the open popovers inside `w`, except one whose X window is `keep`.
-fn popdown_menus(w: &gtk::Widget, keep: Option<xlib::Window>) {
+fn popdown_menus(w: &gtk::Widget, keep: Option<u64>) {
     let mut child = w.first_child();
     while let Some(c) = child {
         if let Some(p) = c.downcast_ref::<gtk::Popover>().filter(|p| p.is_visible()) {
-            let xid = p.surface().and_then(|s| s.downcast::<gdk4_x11::X11Surface>().ok()).map(|s| s.xid());
+            #[cfg(target_os = "linux")]
+            let xid = p.surface().and_then(|s| s.downcast::<gdk4_x11::X11Surface>().ok()).map(|s| s.xid() as u64);
+            #[cfg(not(target_os = "linux"))]
+            let xid: Option<u64> = None;
             if keep.is_none() || xid != keep {
                 p.popdown();
             }
@@ -693,7 +717,7 @@ fn popdown_menus(w: &gtk::Widget, keep: Option<xlib::Window>) {
     }
 }
 
-#[cfg(test)]
+#[cfg(all(test, target_os = "linux"))]
 mod tests {
     use super::ShakeDetector;
     use std::time::{Duration, Instant};

@@ -19,6 +19,10 @@ pub struct Release {
 
 /// The newest release if it should be offered: not installed yet, or newer than this build.
 pub fn check() -> Result<Option<Release>, String> {
+    // No macOS packages are published yet: nothing to offer there.
+    if cfg!(target_os = "macos") {
+        return Ok(None);
+    }
     let agent: ureq::Agent = ureq::Agent::config_builder().max_redirects(0).build().into();
     let resp = agent.get(LATEST).header("User-Agent", "Kolphin").call().map_err(|e| e.to_string())?;
     let location = resp.headers().get("location").and_then(|v| v.to_str().ok()).unwrap_or("");

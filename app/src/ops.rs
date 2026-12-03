@@ -83,10 +83,8 @@ fn trash_on_volume(p: &Path) -> Result<PathBuf, String> {
 }
 
 pub fn uid() -> u32 {
-    std::fs::read_to_string("/proc/self/status")
-        .ok()
-        .and_then(|s| s.lines().find(|l| l.starts_with("Uid:"))?.split_whitespace().nth(1)?.parse().ok())
-        .unwrap_or(1000)
+    // SAFETY: getuid has no preconditions and cannot fail.
+    unsafe { libc::getuid() }
 }
 
 fn trash_into(trash_dir: &Path, real: &Path) -> Result<PathBuf, String> {
@@ -505,10 +503,15 @@ fn copy_tree(src: &Path, dst: &Path, verify: bool, on_bytes: &mut dyn FnMut(u64,
             // Read the copy back from the disk, not from the page cache.
             let _ = w.sync_data();
             // SAFETY: posix_fadvise only drops cached pages of our own open file.
+            #[cfg(target_os = "linux")]
             unsafe { libc::posix_fadvise(std::os::fd::AsRawFd::as_raw_fd(&w), 0, 0, libc::POSIX_FADV_DONTNEED) };
             drop(w);
             let mut back = xxhash_rust::xxh3::Xxh3::new();
             let mut r = std::fs::File::open(dst)?;
+            // macOS: read around the cache instead.
+            // SAFETY: fcntl F_NOCACHE only changes caching of our own open file.
+            #[cfg(target_os = "macos")]
+            unsafe { libc::fcntl(std::os::fd::AsRawFd::as_raw_fd(&r), libc::F_NOCACHE, 1) };
             loop {
                 let n = r.read(&mut buf)?;
                 if n == 0 {
