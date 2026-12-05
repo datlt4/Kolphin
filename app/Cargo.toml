@@ -11,6 +11,7 @@ gtk = { package = "gtk4", version = "0.11", features = ["v4_6"] }
 adw = { package = "libadwaita", version = "0.9", features = ["v1_1"] }
 async-channel = "2"
 flate2 = "1"
+gstreamer = "0.25"
 imagesize = "0.15"
 image = { version = "0.25", default-features = false, features = ["png", "jpeg", "gif", "bmp", "webp", "tiff"] }
 jpeg-decoder = "0.3"
@@ -36,7 +37,7 @@ x11-dl = "2"
 name = "kolphin"
 maintainer = "datlt4 <dat@vizgard.com>"
 section = "utils"
-depends = "$auto"
+depends = "$auto, gstreamer1.0-plugins-base, gstreamer1.0-plugins-good"
 assets = [
     ["target/release/kolphin", "usr/bin/", "755"],
     ["../assets/kolphin.desktop", "usr/share/applications/", "644"],

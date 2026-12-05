@@ -82,7 +82,7 @@ pub fn ime_safe(entry: &(impl IsA<gtk::Editable> + IsA<gtk::Widget>)) {
     entry.add_controller(keys);
 }
 
-fn dialog(parent: &gtk::Window, title: &str, width: i32, height: i32) -> (gtk::Window, gtk::Box) {
+pub(crate) fn dialog(parent: &gtk::Window, title: &str, width: i32, height: i32) -> (gtk::Window, gtk::Box) {
     let body = gtk::Box::builder().orientation(gtk::Orientation::Vertical).spacing(12).css_classes(["dialog-body"]).build();
     let header = gtk::HeaderBar::builder().title_widget(&gtk::Label::builder().label(title).css_classes(["heading"]).build()).build();
     let win = gtk::Window::builder().title(title).transient_for(parent).modal(true).default_width(width).default_height(height).titlebar(&header).child(&body).build();

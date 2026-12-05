@@ -250,6 +250,19 @@ pub fn set_verify_copies(on: bool) {
     write_settings(&v);
 }
 
+/// Text-to-speech service: POST URL (empty until set) and provider.
+pub fn tts() -> (String, String) {
+    let s = settings();
+    (s["tts_url"].as_str().unwrap_or("").to_string(), s["tts_provider"].as_str().unwrap_or("vifast").to_string())
+}
+
+pub fn set_tts(url: &str, provider: &str) {
+    let mut v = settings();
+    v["tts_url"] = url.into();
+    v["tts_provider"] = provider.into();
+    write_settings(&v);
+}
+
 /// Servers connected to before, newest first (passwords are never stored: legacy entries are stripped on read).
 pub fn recent_servers() -> Vec<String> {
     let list: Vec<String> = settings()["servers"].as_array().into_iter().flatten().filter_map(|v| v.as_str().map(String::from)).collect();

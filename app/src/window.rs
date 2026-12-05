@@ -263,6 +263,7 @@ impl Win {
         menu.append(Some("Connect to Server…"), Some("win.connect-server"));
         menu.append(Some("Command Palette (Ctrl+Shift+P)"), Some("win.palette"));
         menu.append(Some("Drop Shelf (Ctrl+Shift+D)"), Some("win.shelf"));
+        menu.append(Some("Text to Speech Settings…"), Some("win.tts-settings"));
         menu.append(Some("Edit Custom Actions…"), Some("win.edit-actions"));
         menu.append(Some("Show Sidebar (F9)"), Some("win.show-sidebar"));
         menu.append(Some("Sidebar on Right"), Some("win.sidebar-right"));
@@ -790,6 +791,7 @@ impl Win {
             });
         });
         add("palette", |w| palette::show(w.window.upcast_ref()));
+        add("tts-settings", |w| crate::tts::settings(w.window.upcast_ref(), || {}));
         add("shelf", |w| {
             if let Some(app) = w.window.application() {
                 shelf::open(&app);

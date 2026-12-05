@@ -23,6 +23,7 @@ mod quicklook;
 mod search;
 mod stats;
 mod thumbs;
+mod tts;
 mod update;
 mod viewprops;
 mod window;

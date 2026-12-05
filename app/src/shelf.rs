@@ -137,6 +137,8 @@ impl Shelf {
             menu.append(Some("Share via Kermius"), Some("shelf.share"));
         }
         menu.append(Some("Paste (Ctrl+V)"), Some("shelf.paste"));
+        menu.append(Some("Read Clipboard Aloud (Ctrl+U)"), Some("shelf.speak"));
+        menu.append(Some("Text to Speech Settings…"), Some("shelf.tts-settings"));
         menu.append(Some("Clear"), Some("shelf.clear"));
         let more = gtk::MenuButton::builder().icon_name("view-more-symbolic").menu_model(&menu).halign(gtk::Align::End).valign(gtk::Align::Start).css_classes(["shelf-round"]).build();
         let close = round_button("window-close-symbolic");
@@ -251,6 +253,21 @@ impl Shelf {
             }
         }));
         actions.add_action(&paste);
+        let speak = gio::SimpleAction::new("speak", None);
+        speak.connect_activate(glib::clone!(#[strong] weak, move |_, _| {
+            if let Some(s) = weak.upgrade() {
+                s.speak();
+            }
+        }));
+        actions.add_action(&speak);
+        let tts_settings = gio::SimpleAction::new("tts-settings", None);
+        tts_settings.connect_activate(glib::clone!(#[strong] weak, move |_, _| {
+            if let Some(s) = weak.upgrade() {
+                s.pinned.set(true);
+                crate::tts::settings(&s.win, || {});
+            }
+        }));
+        actions.add_action(&tts_settings);
         shelf.win.insert_action_group("shelf", Some(&actions));
         let keys = gtk::EventControllerKey::new();
         keys.connect_key_pressed(glib::clone!(#[strong] weak, move |_, key, _, state| {
@@ -258,6 +275,10 @@ impl Shelf {
             s.pinned.set(true);
             if state.contains(gdk::ModifierType::CONTROL_MASK) && matches!(key, gdk::Key::v | gdk::Key::V) {
                 s.paste();
+                return glib::Propagation::Stop;
+            }
+            if state.contains(gdk::ModifierType::CONTROL_MASK) && matches!(key, gdk::Key::u | gdk::Key::U) {
+                s.speak();
                 return glib::Propagation::Stop;
             }
             glib::Propagation::Proceed
@@ -444,6 +465,20 @@ impl Shelf {
         });
     }
 
+    /// Ctrl+U: the clipboard text goes to the TTS player, which takes the shelf's place.
+    fn speak(self: &Rc<Self>) {
+        self.pinned.set(true);
+        let (clip, weak) = (self.win.clipboard(), Rc::downgrade(self));
+        glib::spawn_future_local(async move {
+            let text = clip.read_text_future().await.ok().flatten().map(|t| t.to_string()).filter(|t| !t.trim().is_empty());
+            let Some(s) = weak.upgrade() else { return };
+            let Some(text) = text else { return s.hint.set_text("The clipboard has no text") };
+            let Some(app) = s.win.application() else { return };
+            s.close();
+            crate::tts::speak(&app, text);
+        });
+    }
+
     fn close(&self) {
         SHELVES.with(|l| l.borrow_mut().retain(|s| !std::ptr::eq(Rc::as_ptr(s), self)));
         // Destroying a window under an open menu breaks GTK 4.6's input tracking ("Broken accounting of active
@@ -549,15 +584,15 @@ fn rgba_surface(img: &RgbaImage) -> Option<cairo::ImageSurface> {
 }
 
 #[cfg(not(target_os = "linux"))]
-fn x11_pointer() -> Option<(i32, i32)> {
+pub(crate) fn x11_pointer() -> Option<(i32, i32)> {
     None
 }
 
 #[cfg(not(target_os = "linux"))]
-fn x11_place(_: &gtk::Window, _: i32, _: i32) {}
+pub(crate) fn x11_place(_: &gtk::Window, _: i32, _: i32) {}
 
 #[cfg(target_os = "linux")]
-fn x11_pointer() -> Option<(i32, i32)> {
+pub(crate) fn x11_pointer() -> Option<(i32, i32)> {
     let xl = xlib::Xlib::open().ok()?;
     // SAFETY: a short-lived display connection; XQueryPointer only writes the out-parameters.
     unsafe {
@@ -574,7 +609,7 @@ fn x11_pointer() -> Option<(i32, i32)> {
 
 /// Move a window and keep it above others (X11 only; no-op elsewhere).
 #[cfg(target_os = "linux")]
-fn x11_place(win: &gtk::Window, x: i32, y: i32) {
+pub(crate) fn x11_place(win: &gtk::Window, x: i32, y: i32) {
     let Some(surface) = win.surface() else { return };
     let Ok(xs) = surface.downcast::<gdk4_x11::X11Surface>() else { return };
     let Ok(xl) = xlib::Xlib::open() else { return };
