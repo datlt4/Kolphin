@@ -8,7 +8,7 @@ use std::path::{Path, PathBuf};
 use std::rc::Rc;
 use std::time::Duration;
 
-pub const PROVIDERS: &[&str] = &["vifast", "vieneu", "edge", "auto"];
+pub const PROVIDERS: &[&str] = &["vifast", "vieneu", "zerotts", "edge", "auto"];
 const MAX_WORDS: usize = 5000;
 const SPEEDS: &[f64] = &[0.75, 1.0, 1.25, 1.5, 1.75, 2.0];
 
