@@ -1478,6 +1478,10 @@ impl Canvas {
         b.cur = cur;
         let hits = g.items_in(b.start.0.min(cur.0), b.start.1.min(cur.1), b.start.0.max(cur.0), b.start.1.max(cur.1));
         let mut m = imp.model.borrow_mut();
+        // The folder changed under the band (files added/removed): the old selection no longer lines up.
+        if b.base.len() != m.selected.len() {
+            b.base = vec![false; m.selected.len()];
+        }
         m.selected.copy_from_slice(&b.base);
         for p in hits {
             let i = m.order[p] as usize;
