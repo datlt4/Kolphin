@@ -902,6 +902,10 @@ impl Canvas {
                 let ty = y + 10.0 + g.icon + 6.0;
                 let (bx, by, bw, _) = g.card(x, y);
                 let r = rect(bx, by, bw, ty + full_h + 8.0 - by);
+                // Past the bottom of the view: lift the whole box so the end of the name stays visible.
+                let lift = (r.y() as f64 + r.height() as f64 - (h - 4.0)).min(by).max(0.0);
+                snap.save();
+                snap.translate(&graphene::Point::new(0.0, -lift as f32));
                 let shape = gsk::RoundedRect::from_rect(r, 8.0);
                 let bg = style.lookup_color("window_bg_color").unwrap_or(elev);
                 snap.push_rounded_clip(&shape);
@@ -919,6 +923,7 @@ impl Canvas {
                 snap.save();
                 snap.translate(&graphene::Point::new((bx + 6.0) as f32, ty as f32));
                 snap.append_layout(&full, &fg);
+                snap.restore();
                 snap.restore();
             }
         }
